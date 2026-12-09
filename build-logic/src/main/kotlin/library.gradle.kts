@@ -157,10 +157,12 @@ plugins.withType<JavaBasePlugin>().configureEach {
     }
 }
 
+// Compile-testing pairs its compiler and kapt with the versions it was built against.
+val embeddedCompilerModules = setOf("kotlin-compiler-embeddable", "kotlin-annotation-processing-embeddable")
 configurations.configureEach {
     resolutionStrategy {
         eachDependency {
-            if (requested.group == "org.jetbrains.kotlin") {
+            if (requested.group == "org.jetbrains.kotlin" && requested.name !in embeddedCompilerModules) {
                 useVersion(libs.versions.kotlin.get())
             }
         }

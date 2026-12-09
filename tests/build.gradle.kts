@@ -24,9 +24,7 @@ android {
 
 kotlin {
     compilerOptions {
-        // Needed until Hilt supports Kotlin 2.1:
-        // https://github.com/google/dagger/issues/4451
-        languageVersion = KotlinVersion.KOTLIN_2_0
+        languageVersion = KotlinVersion.KOTLIN_2_2
     }
 }
 
