@@ -7,6 +7,6 @@ import javax.inject.Inject
 
 @HiltViewModel
 class ExampleViewModel @Inject constructor(
-    @ViewModelSpecific
+    @param:ViewModelSpecific
     private val viewModelScope: CoroutineScope
 ) : ViewModel()
