@@ -148,7 +148,7 @@ pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
     }
     configure<KotlinJvmProjectExtension> {
         target.compilations.matching { it.name == "test" || it.name == "testFixtures" }.configureEach {
-            compileTaskProvider.configure {
+            tasks.named<KotlinCompile>(compileKotlinTaskName) {
                 compilerOptions.jvmTarget = JvmTarget.JVM_17
             }
         }
