@@ -36,5 +36,7 @@ dependencies {
     testFixturesApi(libs.dagger.hilt.core)
     testFixturesApi(libs.dagger.hilt.compiler)
     testFixturesApi(libs.bundles.compileTesting)
+    // Keep the KSP engine used by compile-testing on the same version as the processor API.
+    testFixturesRuntimeOnly(libs.ksp.analysis)
     testFixturesApi(projects.compiler.common)
 }

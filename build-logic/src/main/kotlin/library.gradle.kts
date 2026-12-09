@@ -133,10 +133,25 @@ pluginManager.withPlugin("com.android.base") {
 
 pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
     pluginManager.apply("com.android.lint")
+
+    // Compile-testing needs Java 17. The published JVM libraries still target Java 11.
+    the<JavaPluginExtension>().sourceSets.matching { it.name == "test" || it.name == "testFixtures" }
+        .configureEach {
+            tasks.named<JavaCompile>(compileJavaTaskName) {
+                sourceCompatibility = "17"
+                targetCompatibility = "17"
+            }
+        }
+
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
     }
     configure<KotlinJvmProjectExtension> {
+        target.compilations.matching { it.name == "test" || it.name == "testFixtures" }.configureEach {
+            tasks.named<KotlinCompile>(compileKotlinTaskName) {
+                compilerOptions.jvmTarget = JvmTarget.JVM_17
+            }
+        }
         jvmToolchain {
             languageVersion.set(JavaLanguageVersion.of(libs.versions.java.get()))
             vendor.set(JvmVendorSpec.AZUL)

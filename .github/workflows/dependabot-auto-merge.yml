@@ -1,0 +1,79 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+  schedule:
+    - cron: '37 * * * *'
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.repository == 'ansman/auto-dagger' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Enable squash auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          eligible_head=$(gh pr view "$PR_NUMBER" \
+            --json autoMergeRequest,baseRefName,headRefOid,isDraft,state \
+            --jq 'select(.state == "OPEN" and .baseRefName == "main" and (.isDraft | not) and .autoMergeRequest == null) | .headRefOid')
+          if [[ "$eligible_head" == "$PR_HEAD_SHA" ]]; then
+            gh pr merge "$PR_NUMBER" --auto --squash --match-head-commit "$PR_HEAD_SHA"
+          fi
+
+  publish-snapshot:
+    if: github.event_name == 'schedule' && github.repository == 'ansman/auto-dagger'
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    concurrency: dependabot-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Dispatch Build Gradle if the bot merge skipped the push trigger
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A queued auto-merge may finish after the pull request workflow exits.
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          pr_number=$(gh api "repos/$GH_REPO/commits/$head/pulls" | jq -r --arg head "$head" '
+            first(.[] | select(.merge_commit_sha == $head and .base.ref == "main" and
+              .user.login == "dependabot[bot]")) | .number')
+          if [[ -z "$pr_number" ]]; then
+            exit 0
+          fi
+
+          merged_by=$(gh api "repos/$GH_REPO/pulls/$pr_number" --jq '.merged_by.login')
+          if [[ "$merged_by" != 'github-actions[bot]' ]]; then
+            exit 0
+          fi
+
+          has_build=$(gh api --method GET "repos/$GH_REPO/actions/workflows/gradle.yml/runs" \
+            -f branch=main -f head_sha="$head" \
+            --jq 'any(.workflow_runs[]; .event == "push" or .event == "workflow_dispatch")')
+          if [[ "$has_build" != 'false' ]]; then
+            exit 0
+          fi
+
+          current_head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head" == "$current_head" ]]; then
+            gh workflow run gradle.yml --ref main
+          fi
