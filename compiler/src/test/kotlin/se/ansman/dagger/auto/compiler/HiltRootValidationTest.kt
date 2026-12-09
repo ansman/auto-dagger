@@ -2,7 +2,7 @@ package se.ansman.dagger.auto.compiler
 
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
-import dagger.hilt.processor.internal.root.ComponentTreeDepsProcessor
+import dagger.hilt.processor.internal.root.RootProcessor
 import dagger.internal.codegen.ComponentProcessor
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.OutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCompilerApi::class)
 class HiltRootValidationTest {
@@ -24,12 +25,13 @@ class HiltRootValidationTest {
                 inheritClassPath = true
                 messageOutputStream = OutputStream.nullOutputStream()
                 sources = hiltRootSources() + generatedAutoBindModule()
-                annotationProcessors = listOf(ComponentTreeDepsProcessor(), ComponentProcessor())
+                annotationProcessors = listOf(RootProcessor(), ComponentProcessor())
                 kaptArgs = mutableMapOf("dagger.hilt.internal.useAggregatingRootProcessor" to "true")
             }
             .compile()
 
         assertEquals(KotlinCompilation.ExitCode.OK, result.exitCode, result.messages)
+        assertTrue(result.sourcesGeneratedByAnnotationProcessor.any { it.name == "TestApplication_HiltComponents.java" })
     }
 
     private fun hiltRootSources(): List<SourceFile> =
@@ -115,23 +117,14 @@ class HiltRootValidationTest {
                     RecordHandler<CreateRecord.Result, CreateRecord>
                 """
             ),
-            SourceFile.java(
-                name = "AggregatedRootMetadata.java",
+            SourceFile.kotlin(
+                name = "ProcessedRootSentinel.kt",
                 contents = """
-                package dagger.hilt.internal.aggregatedroot;
+                package dagger.hilt.internal.processedrootsentinel
 
-                @AggregatedRoot(
-                    root = "se.ansman.TestApplication",
-                    rootPackage = "se.ansman",
-                    rootSimpleNames = "TestApplication",
-                    originatingRoot = "se.ansman.TestApplication",
-                    originatingRootPackage = "se.ansman",
-                    originatingRootSimpleNames = "TestApplication",
-                    rootAnnotation = dagger.hilt.android.HiltAndroidApp.class,
-                    rootComponentPackage = "dagger.hilt.components",
-                    rootComponentSimpleNames = "SingletonComponent"
-                )
-                public final class AggregatedRootMetadata {}
+                @Target(AnnotationTarget.CLASS)
+                @Retention(AnnotationRetention.BINARY)
+                annotation class ProcessedRootSentinel(val roots: Array<String>)
                 """
             ),
             SourceFile.java(
@@ -144,20 +137,6 @@ class HiltRootValidationTest {
                     modules = "se.ansman.AutoBindCreateRecordHandlerSingletonModule"
                 )
                 public final class AggregatedDepsMetadata {}
-                """
-            ),
-            SourceFile.java(
-                name = "TestApplication_ComponentTreeDeps.java",
-                contents = """
-                package se.ansman;
-
-                @dagger.hilt.internal.componenttreedeps.ComponentTreeDeps(
-                    rootDeps = dagger.hilt.internal.aggregatedroot.AggregatedRootMetadata.class,
-                    defineComponentDeps =
-                        dagger.hilt.processor.internal.definecomponent.codegen._dagger_hilt_components_SingletonComponent.class,
-                    aggregatedDeps = hilt_aggregated_deps.AggregatedDepsMetadata.class
-                )
-                public final class TestApplication_ComponentTreeDeps {}
                 """
             )
         )
