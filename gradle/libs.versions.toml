@@ -1,6 +1,6 @@
 [versions]
 kotlin = "2.5.0"
-dokka = "2.3.0"
+dokka = "2.3.1"
 compileTesting = "0.16.0"
 autoService = "1.1.1"
 autoServiceKsp = "1.2.0"
