@@ -1,9 +1,16 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: [Build Gradle]
+    types: [completed]
+    branches: ['dependabot/**']
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Build Gradle PR run ID to process again
+        type: number
+        required: true
   schedule:
     - cron: '37 * * * *'
 
@@ -12,30 +19,73 @@ permissions: {}
 jobs:
   auto-merge:
     if: >-
-      github.event_name == 'pull_request_target' &&
       github.repository == 'ansman/auto-dagger' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.user.type == 'Bot' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success'))
+    concurrency: dependabot-merge-${{ github.event.workflow_run.id || inputs.run_id }}
     permissions:
+      actions: read
       contents: write
       pull-requests: write
     runs-on: ubuntu-24.04
     steps:
-      - name: Enable squash auto-merge
+      # Keep this privileged job independent of PR code, caches and artifacts.
+      - name: Approve and squash verified patch and minor updates
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
         run: |
-          eligible_head=$(gh pr view "$PR_NUMBER" \
-            --json autoMergeRequest,baseRefName,headRefOid,isDraft,state \
-            --jq 'select(.state == "OPEN" and .baseRefName == "main" and (.isDraft | not) and .autoMergeRequest == null) | .headRefOid')
-          if [[ "$eligible_head" == "$PR_HEAD_SHA" ]]; then
-            gh pr merge "$PR_NUMBER" --auto --squash --match-head-commit "$PR_HEAD_SHA"
+          # Apply the same checks to automatic runs and manual retries.
+          repo="repos/$GH_REPO"
+          run=$(gh api "$repo/actions/runs/$RUN_ID" | jq -er --arg repo "$GH_REPO" '
+            select(.path == ".github/workflows/gradle.yml" and .event == "pull_request" and
+              .conclusion == "success" and .head_repository.full_name == $repo and
+              (.pull_requests | length) == 1 and .pull_requests[0].base.ref == "main") |
+            [.pull_requests[0].number, .head_sha] | @tsv') || {
+            echo "::error::Expected a successful Build Gradle run for one PR targeting main"
+            exit 1
+          }
+          read -r number sha <<< "$run"
+          pr="$repo/pulls/$number"
+
+          eligible=$(gh api "$pr" | jq --arg repo "$GH_REPO" --arg sha "$sha" '
+            .user.login == "dependabot[bot]" and .user.type == "Bot" and
+            .head.repo.full_name == $repo and .head.sha == $sha and .base.ref == "main" and
+            .state == "open" and .draft == false and .commits == 1 and .auto_merge == null and
+            ((.body // "") | contains("Maintainer changes") | not)')
+          if [[ "$eligible" != true ]]; then
+            echo "PR #$number is stale or ineligible"
+            exit 0
           fi
+
+          # Read Dependabot's signed metadata. Unknown and major updates need manual review.
+          updates=$(gh api "$repo/commits/$sha" --jq '
+            select(.author.login == "dependabot[bot]" and .committer.login == "web-flow" and
+              .commit.verification.verified) |
+            .commit.message' | sed -n '/^---$/,/^\.\.\.$/p' | yq -o=json '.["updated-dependencies"]')
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; .["update-type"] == "version-update:semver-patch"
+            or .["update-type"] == "version-update:semver-minor")' <<< "$updates" >/dev/null; then
+            echo "PR #$number needs manual review"
+            exit 0
+          fi
+
+          reviews=$(gh api --paginate "$pr/reviews" | jq -s 'add | group_by(.user.login) |
+            map(map(select(.state != "COMMENTED")) | last)')
+          if jq -e 'any(.[]; .state == "CHANGES_REQUESTED")' <<< "$reviews" >/dev/null; then
+            echo "Changes requested on PR #$number"
+            exit 0
+          fi
+          if ! jq -e --arg sha "$sha" 'any(.[]; .user.login == "github-actions[bot]" and
+            .commit_id == $sha and .state == "APPROVED")' <<< "$reviews" >/dev/null; then
+            gh api "$pr/reviews" -f event=APPROVE -f commit_id="$sha" --silent
+          fi
+          gh pr merge "$number" --auto --squash --match-head-commit "$sha"
 
   publish-snapshot:
     if: github.event_name == 'schedule' && github.repository == 'ansman/auto-dagger'
